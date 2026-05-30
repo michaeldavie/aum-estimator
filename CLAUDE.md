@@ -17,12 +17,13 @@ No test suite or linter is configured yet.
 Single-page React app (Vite + React + Recharts) with no backend. All state lives in `App.jsx`.
 
 **Data flow:**
-1. `App.jsx` holds all slider state via `useState`. On every change, `useMemo` calls `runSimulation()` and passes results to `PortfolioChart`, the summary cards, and the data table.
-2. `src/utils/simulation.js` — pure function. Returns `{ dataPoints[], totalFeesPaid }`. Runs two parallel year-by-year simulations (with/without fee). Each `dataPoint` includes: `age`, `withoutFee`, `withFee`, `annualFees`, `effectiveRate`, `cumulativeFees`.
-3. `src/components/PortfolioChart.jsx` — Recharts `LineChart` with three lines on a single Y-axis: blue solid (without fee), red dashed (with fee), teal dotted (cumulative fees). Includes a `<ReferenceLine>` at retirement age.
+1. `App.jsx` holds all slider state via `useState`. On every change, `useMemo` calls `runSimulation()` and passes results to `PortfolioChart`, the summary cards, the equivalence card, and the CSV export.
+2. `src/utils/simulation.js` — pure function. Returns `{ dataPoints[], totalFeesPaid, totalFeeOnlyPaid }`. Runs three parallel year-by-year simulations (unadvised / AUM fee / fee-only). Each `dataPoint` includes: `age`, `withoutFee`, `withFee`, `withFeeOnly`, `annualFees`, `effectiveRate`, `cumulativeFees`, `feeOnlyAnnualFee`, `cumulativeFeeOnly`.
+3. `src/components/PortfolioChart.jsx` — Recharts `LineChart` with three lines: blue solid (Unadvised), green dashed (Fee-Only Advisor), red dashed (AUM Advisor). Includes a `<ReferenceLine>` at retirement age.
 4. `src/components/SliderInput.jsx` — reusable labeled range slider. Accepts a `format` function for display.
+5. `src/components/FeeEditorModal.jsx` — modal for editing AUM fee tier breakpoints and rates via text inputs. Validates on Apply (ascending breakpoints, rates 0–10%). Triggered by the "Edit" button in the AUM Fee Tiers slider group.
 
-**Layout:** Two-column CSS grid (`320px 1fr`). Left column is the controls panel. Right column (`.results`) holds the summary cards and chart. The breakdown table sits outside `.results` at the grid level with `grid-column: 1 / -1` so it spans full width independently of the chart.
+**Layout:** Two-column CSS grid (`320px 1fr`). Left column is the controls panel. Right column (`.results`) holds the summary cards, equivalence card, and chart. The CSV download link sits outside `.results` at the grid level with `grid-column: 1 / -1`.
 
 ## Inputs
 
@@ -35,20 +36,28 @@ Single-page React app (Vite + React + Recharts) with no backend. All state lives
 | annualContribution | $30,000 | working years only |
 | retirementSpending | $120,000 | step $5K |
 | realReturn | 5% | max 10% |
-| feeTiers | [1.25, 0.95, 0.60, 0.33, 0.26, 0.20] | 6 tiers, rates only; breakpoints fixed |
+| feeTiers | [1.25, 0.95, 0.60, 0.33, 0.26, 0.20] | 6 rates |
+| feeBreakpoints | [500K, 1M, 2M, 5M, 10M] | 5 internal breakpoints; editable via modal |
+| feeOnlyAmount | $5,000 | flat fee paid every feeOnlyPeriod years |
+| feeOnlyPeriod | 5 | years between fee-only advisory payments |
 
 All three age sliders share a fixed range (18–100). Ordering is enforced by clamping: if `currentAge` is dragged past `retirementAge`, `retirementAge` nudges up, and similarly for `lifeExpectancy`.
 
 ## Simulation math
 
-**Tiered fee calculation** (`computeTieredFee` in `simulation.js`): breakpoints are fixed at $0 / $500K / $1M / $2M / $5M / $10M / ∞. Each year's fee is the sum of each tier's rate applied to the portfolio slice within that bracket.
+**Tiered fee calculation** (`computeTieredFee` in `simulation.js`): breakpoints come from `[0, ...params.feeBreakpoints, Infinity]`. Each year's fee is the sum of each tier's rate applied to the portfolio slice within that bracket.
 
 **Year update:**
-- Fee deducted first: `(portfolioWithFee - feeThisYear) * (1 + returnRate) + cashflow`
-- No-fee: `portfolioNoFee * (1 + returnRate) + cashflow`
+- AUM fee deducted first: `(portfolioWithFee - feeThisYear) * (1 + returnRate) + cashflow`
+- Fee-only: `(portfolioFeeOnly - feeOnlyCharge) * (1 + returnRate) + cashflow`; charge applies when `(age - currentAge) % feeOnlyPeriod === 0`
+- Unadvised: `portfolioNoFee * (1 + returnRate) + cashflow`
 - Cashflow = `+annualContribution` before retirement, `-retirementSpending` after
 
 **Per data point:**
 - `effectiveRate` = `feeThisYear / portfolioWithFee` — the blended rate across all tiers for that year's balance
-- `cumulativeFees` = running total of `feeThisYear`
+- `cumulativeFees` / `cumulativeFeeOnly` = running totals of fees paid
 - "Portfolio Value Lost to Fees" = `finalWithoutFee - finalWithFee` (opportunity cost, always larger than fees paid due to compounding)
+
+## Equivalence solver
+
+`solveEquivalent(params, mode, targetFinalValue)` in `simulation.js` — binary search to find what the unadvised investor could do differently (spend more, contribute less, retire earlier) and still match the AUM investor's end-of-life portfolio. Three modes: `spending`, `contribution`, `retirementAge`. Returns `null` if the fee difference is too small to produce a meaningful result.

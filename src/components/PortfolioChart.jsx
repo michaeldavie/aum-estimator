@@ -56,28 +56,28 @@ export default function PortfolioChart({ dataPoints, retirementAge }) {
         <Line
           type="monotone"
           dataKey="withoutFee"
-          name="Without AUM Fee"
+          name="Unadvised"
           stroke="#2563eb"
           dot={false}
           strokeWidth={2}
         />
         <Line
           type="monotone"
+          dataKey="withFeeOnly"
+          name="Fee-Only Advisor"
+          stroke="#16a34a"
+          dot={false}
+          strokeWidth={2}
+          strokeDasharray="6 3"
+        />
+        <Line
+          type="monotone"
           dataKey="withFee"
-          name="With AUM Fee"
+          name="AUM Advisor"
           stroke="#dc2626"
           dot={false}
           strokeWidth={2}
           strokeDasharray="5 3"
-        />
-        <Line
-          type="monotone"
-          dataKey="cumulativeFees"
-          name="Cumulative Fees Paid"
-          stroke="#0891b2"
-          dot={false}
-          strokeWidth={2}
-          strokeDasharray="3 3"
         />
       </LineChart>
     </ResponsiveContainer>

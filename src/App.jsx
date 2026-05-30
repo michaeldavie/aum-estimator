@@ -1,7 +1,8 @@
 import { useState, useMemo } from "react";
 import SliderInput from "./components/SliderInput";
 import PortfolioChart from "./components/PortfolioChart";
-import { runSimulation } from "./utils/simulation";
+import FeeEditorModal from "./components/FeeEditorModal";
+import { runSimulation, solveEquivalent } from "./utils/simulation";
 import "./App.css";
 
 const fmt = {
@@ -9,17 +10,65 @@ const fmt = {
   millions: (v) => v >= 1_000_000
     ? `$${(v / 1_000_000).toFixed(2)} million`
     : `$${Math.round(v / 1_000)} thousand`,
+  compact: (v) => v >= 1_000_000
+    ? `$${(v / 1_000_000).toFixed(2)}M`
+    : `$${Math.round(v / 1_000)}K`,
   percent: (v) => `${v.toFixed(2)}%`,
   age: (v) => `${v} yrs`,
 };
 
-const TIER_LABELS = [
-  "First $500K",
-  "$500K – $1M",
-  "$1M – $2M",
-  "$2M – $5M",
-  "$5M – $10M",
-  "Above $10M",
+function downloadCSV(dataPoints) {
+  const headers = [
+    'Age',
+    'Unadvised Portfolio',
+    'AUM Advisor Portfolio',
+    'Fee-Only Advisor Portfolio',
+    'AUM Annual Fees',
+    'AUM Weighted Avg Fee %',
+    'AUM Cumulative Fees',
+    'Fee-Only Annual Fee',
+    'Fee-Only Cumulative Fees',
+  ];
+  const rows = dataPoints.map((r) => [
+    r.age,
+    r.withoutFee,
+    r.withFee,
+    r.withFeeOnly,
+    r.annualFees,
+    r.effectiveRate.toFixed(3),
+    r.cumulativeFees,
+    r.feeOnlyAnnualFee,
+    r.cumulativeFeeOnly,
+  ]);
+  const csv = [headers, ...rows].map((row) => row.join(',')).join('\n');
+  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'aum-fee-estimate.csv';
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function fmtBP(v) {
+  if (v >= 1_000_000) {
+    const m = v / 1_000_000;
+    return `$${m % 1 === 0 ? m : m.toFixed(1)}M`;
+  }
+  return `$${v / 1_000}K`;
+}
+
+function tierLabel(i, breakpoints) {
+  const from = i === 0 ? 0 : breakpoints[i - 1];
+  const to = i < breakpoints.length ? breakpoints[i] : null;
+  if (to === null) return `Above ${fmtBP(from)}`;
+  if (i === 0) return `First ${fmtBP(to)}`;
+  return `${fmtBP(from)} – ${fmtBP(to)}`;
+}
+
+const SOLVE_MODES = [
+  { key: "spending", label: "Retirement spending" },
+  { key: "contribution", label: "Annual contribution" },
+  { key: "retirementAge", label: "Retirement age" },
 ];
 
 const DEFAULT = {
@@ -30,11 +79,16 @@ const DEFAULT = {
   annualContribution: 30_000,
   realReturn: 5,
   feeTiers: [1.25, 0.95, 0.60, 0.33, 0.26, 0.20],
+  feeBreakpoints: [500_000, 1_000_000, 2_000_000, 5_000_000, 10_000_000],
   retirementSpending: 120_000,
+  feeOnlyAmount: 5_000,
+  feeOnlyPeriod: 5,
 };
 
 export default function App() {
   const [params, setParams] = useState(DEFAULT);
+  const [solveMode, setSolveMode] = useState("spending");
+  const [showFeeEditor, setShowFeeEditor] = useState(false);
 
   const set = (key) => (value) => setParams((p) => ({ ...p, [key]: value }));
 
@@ -51,10 +105,42 @@ export default function App() {
     return { ...p, feeTiers };
   });
 
-  const { dataPoints, totalFeesPaid } = useMemo(() => runSimulation(params), [params]);
+  const { dataPoints, totalFeesPaid, totalFeeOnlyPaid } = useMemo(() => runSimulation(params), [params]);
 
   const last = dataPoints[dataPoints.length - 1];
   const portfolioLoss = (last?.withoutFee ?? 0) - (last?.withFee ?? 0);
+  const feeOnlyPortfolioLoss = (last?.withoutFee ?? 0) - (last?.withFeeOnly ?? 0);
+
+  const solvedValue = useMemo(
+    () => solveEquivalent(params, solveMode, last?.withFee ?? 0),
+    [params, solveMode, last?.withFee]
+  );
+
+  const equivDisplay = (() => {
+    if (solvedValue === null) return { label: "", value: "—", delta: "Fee difference too small to calculate" };
+    if (solveMode === "spending") {
+      const delta = solvedValue - params.retirementSpending;
+      return {
+        label: "Equivalent retirement spending — same end-of-life portfolio as the AUM investor",
+        value: `${fmt.dollar(solvedValue)}/yr`,
+        delta: `+${fmt.dollar(delta)}/yr more`,
+      };
+    }
+    if (solveMode === "contribution") {
+      const delta = params.annualContribution - solvedValue;
+      return {
+        label: "Equivalent annual contribution — same end-of-life portfolio as the AUM investor",
+        value: `${fmt.dollar(solvedValue)}/yr`,
+        delta: `-${fmt.dollar(delta)}/yr less`,
+      };
+    }
+    const yearsEarlier = params.retirementAge - solvedValue;
+    return {
+      label: "Equivalent retirement age — same end-of-life portfolio as the AUM investor",
+      value: yearsEarlier === 1 ? "1 year earlier" : `${yearsEarlier} years earlier`,
+      delta: `Retire at ${solvedValue} instead of ${params.retirementAge}`,
+    };
+  })();
 
   return (
     <div className="app">
@@ -87,11 +173,20 @@ export default function App() {
           </div>
 
           <div className="slider-group">
-            <h3>AUM Fee Tiers</h3>
-            {TIER_LABELS.map((label, i) => (
+            <h3>Fee-Only Advisor</h3>
+            <SliderInput label="Advisory Fee" value={params.feeOnlyAmount} min={0} max={10_000} step={500} onChange={set("feeOnlyAmount")} format={fmt.dollar} />
+            <SliderInput label="Every" value={params.feeOnlyPeriod} min={1} max={20} step={1} onChange={set("feeOnlyPeriod")} format={(v) => v === 1 ? "1 year" : `${v} years`} />
+          </div>
+
+          <div className="slider-group">
+            <div className="slider-group-header">
+              <h3>AUM Fee Tiers</h3>
+              <button className="edit-tiers-btn" onClick={() => setShowFeeEditor(true)}>Edit</button>
+            </div>
+            {params.feeTiers.map((_, i) => (
               <SliderInput
-                key={label}
-                label={label}
+                key={i}
+                label={tierLabel(i, params.feeBreakpoints)}
                 value={params.feeTiers[i]}
                 min={0}
                 max={2}
@@ -107,12 +202,47 @@ export default function App() {
           <div className="summary-cards">
             <div className="card">
               <p className="card-label">Lifetime Fees Paid</p>
-              <p className="card-value">{fmt.millions(totalFeesPaid)}</p>
+              <div className="card-compare">
+                <div>
+                  <p className="card-compare-label">AUM Advisor</p>
+                  <p className="card-value">{fmt.compact(totalFeesPaid)}</p>
+                </div>
+                <div>
+                  <p className="card-compare-label">Fee-Only Advisor</p>
+                  <p className="card-value">{fmt.compact(totalFeeOnlyPaid)}</p>
+                </div>
+              </div>
             </div>
             <div className="card">
               <p className="card-label">Portfolio Value Lost to Fees</p>
-              <p className="card-value">{fmt.millions(Math.max(0, portfolioLoss))}</p>
+              <div className="card-compare">
+                <div>
+                  <p className="card-compare-label">AUM Advisor</p>
+                  <p className="card-value">{fmt.compact(Math.max(0, portfolioLoss))}</p>
+                </div>
+                <div>
+                  <p className="card-compare-label">Fee-Only Advisor</p>
+                  <p className="card-value">{fmt.compact(Math.max(0, feeOnlyPortfolioLoss))}</p>
+                </div>
+              </div>
             </div>
+          </div>
+
+          <div className="card equivalence-card">
+            <div className="equivalence-tabs">
+              {SOLVE_MODES.map(({ key, label }) => (
+                <button
+                  key={key}
+                  className={`eq-tab${solveMode === key ? " active" : ""}`}
+                  onClick={() => setSolveMode(key)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <p className="card-label">{equivDisplay.label}</p>
+            <p className="card-value">{equivDisplay.value}</p>
+            {equivDisplay.delta && <p className="card-delta">{equivDisplay.delta}</p>}
           </div>
 
           <div className="chart-container">
@@ -120,38 +250,24 @@ export default function App() {
           </div>
         </section>
 
-        <details className="breakdown">
-          <summary>Year-by-year breakdown</summary>
-          <div className="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>Age</th>
-                  <th>Without AUM Fee</th>
-                  <th>With AUM Fee</th>
-                  <th>Portfolio Value Lost</th>
-                  <th>Annual Fees Paid</th>
-                  <th>Weighted Avg Fee</th>
-                  <th>Cumulative Fees Paid</th>
-                </tr>
-              </thead>
-              <tbody>
-                {dataPoints.map((row) => (
-                  <tr key={row.age}>
-                    <td>{row.age}</td>
-                    <td>${row.withoutFee.toLocaleString()}</td>
-                    <td>${row.withFee.toLocaleString()}</td>
-                    <td>${(row.withoutFee - row.withFee).toLocaleString()}</td>
-                    <td>${row.annualFees.toLocaleString()}</td>
-                    <td>{row.effectiveRate.toFixed(3)}%</td>
-                    <td>${row.cumulativeFees.toLocaleString()}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </details>
+        <div className="download-row">
+          <button className="download-link" onClick={() => downloadCSV(dataPoints)}>
+            Download year-by-year data (CSV)
+          </button>
+        </div>
       </main>
+
+      {showFeeEditor && (
+        <FeeEditorModal
+          feeTiers={params.feeTiers}
+          feeBreakpoints={params.feeBreakpoints}
+          onSave={(rates, breakpoints) => {
+            setParams((p) => ({ ...p, feeTiers: rates, feeBreakpoints: breakpoints }));
+            setShowFeeEditor(false);
+          }}
+          onClose={() => setShowFeeEditor(false)}
+        />
+      )}
     </div>
   );
 }
