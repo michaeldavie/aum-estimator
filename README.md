@@ -1,16 +1,40 @@
-# React + Vite
+# AUM Fee Estimator
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+A single-page tool for visualizing the long-term drag of assets-under-management (AUM) fees on a retirement portfolio.
 
-Currently, two official plugins are available:
+**Live demo:** https://blog.michaeldavie.ca/aum-estimator/
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## What it does
 
-## React Compiler
+Runs two parallel year-by-year simulations — one with an advisor fee, one without — and shows the compounding cost over a lifetime. The gap between the two lines is the opportunity cost: not just fees paid, but investment growth foregone on those fees.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+Inputs: current age, retirement age, life expectancy, starting portfolio value, annual contributions, retirement spending, expected real return, and six tiered fee rates. All adjustable with sliders.
 
-## Expanding the ESLint configuration
+Outputs: a portfolio growth chart, a cumulative-fees line, a retirement reference line, a summary of total fees paid vs. portfolio value lost, and a year-by-year breakdown table.
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+## Fee tiers
+
+The tiered fee model mirrors common advisor fee schedules. Breakpoints are fixed; only the rates are adjustable:
+
+| Tier | Breakpoint |
+|------|-----------|
+| 1    | $0 – $500K |
+| 2    | $500K – $1M |
+| 3    | $1M – $2M |
+| 4    | $2M – $5M |
+| 5    | $5M – $10M |
+| 6    | $10M+ |
+
+## Tech
+
+React 19 + Vite + Recharts. No backend, no build-time data — everything runs in the browser.
+
+## Local development
+
+```bash
+npm install
+npm run dev      # http://localhost:5173
+npm run build    # production build → dist/
+```
+
+Deployed automatically to GitHub Pages on every push to `main`.
