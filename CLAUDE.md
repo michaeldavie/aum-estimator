@@ -37,9 +37,9 @@ Single-page React app (Vite + React + Recharts) with no backend. All state lives
 | retirementSpending | $120,000 | step $5K |
 | equityReturn | 6.5% | real, max 10% |
 | bondReturn | 1.5% | real, max 5% |
-| advisedEquity | 70% | equity share for both advised paths (AUM and fee-only) |
-| unadvisedEquity | 70% | equity share for the unadvised path |
-| behaviourGap | 0% | annual return drag on the unadvised path only (panic selling) |
+| advisedEquity | 80% | equity share for both advised paths (AUM and fee-only) |
+| unadvisedEquity | 60% | equity share for the unadvised path |
+| behaviourGap | 0.2% | annual return drag on the unadvised path only (panic selling) |
 | feeTiers | [1.25, 0.95, 0.60, 0.33, 0.26, 0.20] | 6 rates |
 | feeBreakpoints | [500K, 1M, 2M, 5M, 10M] | 5 internal breakpoints; editable via modal |
 | feeOnlyAmount | $5,000 | flat fee paid every feeOnlyPeriod years |
@@ -51,7 +51,7 @@ All three age sliders share a fixed range (18–100). Ordering is enforced by cl
 
 **Tiered fee calculation** (`computeTieredFee` in `simulation.js`): breakpoints come from `[0, ...params.feeBreakpoints, Infinity]`. Each year's fee is the sum of each tier's rate applied to the portfolio slice within that bracket.
 
-**Returns** (`blendedReturns`): each path's real return is `w·equityReturn + (1−w)·bondReturn`. Both advised paths use `advisedEquity`; the unadvised path uses `unadvisedEquity` and subtracts `behaviourGap`. The defaults blend to 5% for everyone, so the default view shows pure fee drag. The rationale comes from Rational Reminder ep. 435 (Martin Schmalz on horizon-dependent risk aversion): the realistic counterfactual for an advised investor is a lower-risk portfolio, not the same portfolio without the fee. The model is deterministic, so more equity always wins; the UI notes that volatility isn't modelled.
+**Returns** (`blendedReturns`): each path's real return is `w·equityReturn + (1−w)·bondReturn`. Both advised paths use `advisedEquity`; the unadvised path uses `unadvisedEquity` and subtracts `behaviourGap`. The defaults blend to 5.5% advised and 4.3% unadvised (4.5% minus the 0.2% gap). Set both allocations equal and the gap to 0 to see pure fee drag. The rationale comes from Rational Reminder ep. 435 (Martin Schmalz on horizon-dependent risk aversion): the realistic counterfactual for an advised investor is a lower-risk portfolio, not the same portfolio without the fee. The model is deterministic, so more equity always wins; the UI notes that volatility isn't modelled.
 
 **Year update:**
 - AUM fee deducted first: `(portfolioWithFee - feeThisYear) * (1 + advisedRate) + cashflow`

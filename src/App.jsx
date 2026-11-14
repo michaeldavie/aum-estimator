@@ -95,13 +95,13 @@ const DEFAULT = {
   lifeExpectancy: 90,
   startingValue: 1_000_000,
   annualContribution: 30_000,
-  // 70/30 at 6.5% / 1.5% blends to a 5% real return. Allocations start equal and the
-  // behaviour gap at zero, so the default view isolates pure fee drag.
+  // Advised 80/20 blends to 5.5%; unadvised 60/40 blends to 4.5%, less a 0.2%/yr
+  // behaviour gap = 4.3%. Reflects the less-risk counterfactual from RR ep. 435.
   equityReturn: 6.5,
   bondReturn: 1.5,
-  advisedEquity: 70,
-  unadvisedEquity: 70,
-  behaviourGap: 0,
+  advisedEquity: 80,
+  unadvisedEquity: 60,
+  behaviourGap: 0.2,
   feeTiers: [1.25, 0.95, 0.60, 0.33, 0.26, 0.20],
   feeBreakpoints: [500_000, 1_000_000, 2_000_000, 5_000_000, 10_000_000],
   retirementSpending: 120_000,
