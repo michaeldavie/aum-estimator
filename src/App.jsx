@@ -2,7 +2,7 @@ import { useState, useMemo } from "react";
 import SliderInput from "./components/SliderInput";
 import PortfolioChart from "./components/PortfolioChart";
 import FeeEditorModal from "./components/FeeEditorModal";
-import { runSimulation, solveEquivalent } from "./utils/simulation";
+import { runSimulation, solveEquivalent, solveBreakEven } from "./utils/simulation";
 import "./App.css";
 
 const fmt = {
@@ -15,6 +15,8 @@ const fmt = {
     : `$${Math.round(v / 1_000)}K`,
   percent: (v) => `${v.toFixed(2)}%`,
   age: (v) => `${v} yrs`,
+  pct: (v) => `${v}%`,
+  signedCompact: (v) => `${v < 0 ? "−" : "+"}${fmt.compact(Math.abs(v))}`,
 };
 
 function downloadCSV(dataPoints) {
@@ -65,6 +67,22 @@ function tierLabel(i, breakpoints) {
   return `${fmtBP(from)} – ${fmtBP(to)}`;
 }
 
+function breakEvenEquityText(r, params) {
+  if (r.status === "depleted") return "Advised portfolio runs out";
+  if (r.status === "always") return "Pays off at any unadvised equity %";
+  if (r.status === "never") return "Never pays off through allocation alone";
+  return `Pays off if unadvised equity ≤ ${r.value}% (vs. ${params.advisedEquity}% advised)`;
+}
+
+function breakEvenGapText(r, params) {
+  if (r.status === "depleted") return "";
+  if (r.status === "always") return params.behaviourGap > 0
+    ? "Already pays off at today's behaviour gap"
+    : "Already pays off with no behaviour gap";
+  if (r.status === "never") return "Behaviour gap would need to exceed 10%/yr";
+  return `or if behaviour gap ≥ ${r.value.toFixed(2)}%/yr (at ${params.unadvisedEquity}% equity)`;
+}
+
 const SOLVE_MODES = [
   { key: "spending", label: "Retirement spending" },
   { key: "contribution", label: "Annual contribution" },
@@ -77,7 +95,13 @@ const DEFAULT = {
   lifeExpectancy: 90,
   startingValue: 1_000_000,
   annualContribution: 30_000,
-  realReturn: 5,
+  // 70/30 at 6.5% / 1.5% blends to a 5% real return. Allocations start equal and the
+  // behaviour gap at zero, so the default view isolates pure fee drag.
+  equityReturn: 6.5,
+  bondReturn: 1.5,
+  advisedEquity: 70,
+  unadvisedEquity: 70,
+  behaviourGap: 0,
   feeTiers: [1.25, 0.95, 0.60, 0.33, 0.26, 0.20],
   feeBreakpoints: [500_000, 1_000_000, 2_000_000, 5_000_000, 10_000_000],
   retirementSpending: 120_000,
@@ -105,11 +129,21 @@ export default function App() {
     return { ...p, feeTiers };
   });
 
-  const { dataPoints, totalFeesPaid, totalFeeOnlyPaid } = useMemo(() => runSimulation(params), [params]);
+  const { dataPoints, totalFeesPaid, totalFeeOnlyPaid, advisedReturn, unadvisedReturn } =
+    useMemo(() => runSimulation(params), [params]);
 
   const last = dataPoints[dataPoints.length - 1];
   const portfolioLoss = (last?.withoutFee ?? 0) - (last?.withFee ?? 0);
   const feeOnlyPortfolioLoss = (last?.withoutFee ?? 0) - (last?.withFeeOnly ?? 0);
+  // With identical returns the gap is pure fee drag; otherwise it also reflects the
+  // different portfolios, so show a signed advised-minus-unadvised difference.
+  const sameReturns = Math.abs(advisedReturn - unadvisedReturn) < 1e-9;
+  const advisorWins = (last?.withFee ?? 0) >= (last?.withoutFee ?? 0);
+
+  const breakEven = useMemo(() => ({
+    aum: { equity: solveBreakEven(params, "equity", "aum"), gap: solveBreakEven(params, "gap", "aum") },
+    feeOnly: { equity: solveBreakEven(params, "equity", "feeOnly"), gap: solveBreakEven(params, "gap", "feeOnly") },
+  }), [params]);
 
   const solvedValue = useMemo(
     () => solveEquivalent(params, solveMode, last?.withFee ?? 0),
@@ -117,6 +151,11 @@ export default function App() {
   );
 
   const equivDisplay = (() => {
+    if (advisorWins) return {
+      label: "",
+      value: "—",
+      delta: "The unadvised investor ends with less than the AUM investor, so the advice covers its fee",
+    };
     if (solvedValue === null) return { label: "", value: "—", delta: "Fee difference too small to calculate" };
     if (solveMode === "spending") {
       const delta = solvedValue - params.retirementSpending;
@@ -169,7 +208,19 @@ export default function App() {
 
           <div className="slider-group">
             <h3>Returns</h3>
-            <SliderInput label="Real Annual Return" value={params.realReturn} min={0} max={10} step={0.1} onChange={set("realReturn")} format={fmt.percent} />
+            <SliderInput label="Equity Real Return" value={params.equityReturn} min={0} max={10} step={0.1} onChange={set("equityReturn")} format={fmt.percent} />
+            <SliderInput label="Bond Real Return" value={params.bondReturn} min={0} max={5} step={0.1} onChange={set("bondReturn")} format={fmt.percent} />
+            <SliderInput label="Advised Equity Allocation" value={params.advisedEquity} min={0} max={100} step={5} onChange={set("advisedEquity")} format={fmt.pct} />
+            <SliderInput label="Unadvised Equity Allocation" value={params.unadvisedEquity} min={0} max={100} step={5} onChange={set("unadvisedEquity")} format={fmt.pct} />
+            <SliderInput label="Unadvised Behaviour Gap" value={params.behaviourGap} min={0} max={3} step={0.1} onChange={set("behaviourGap")} format={(v) => `−${v.toFixed(2)}%/yr`} />
+            <div className="returns-summary">
+              <div><span>Advised return</span><strong>{fmt.percent(advisedReturn)}</strong></div>
+              <div><span>Unadvised return</span><strong>{fmt.percent(unadvisedReturn)}</strong></div>
+            </div>
+            <p className="slider-note">
+              Both advisors use the advised mix. The behaviour gap stands for selling in downturns
+              and buying back later. More equity means more volatility, which this model doesn't show.
+            </p>
           </div>
 
           <div className="slider-group">
@@ -214,17 +265,48 @@ export default function App() {
               </div>
             </div>
             <div className="card">
-              <p className="card-label">Portfolio Value Lost to Fees</p>
-              <div className="card-compare">
-                <div>
-                  <p className="card-compare-label">AUM Advisor</p>
-                  <p className="card-value">{fmt.compact(Math.max(0, portfolioLoss))}</p>
+              {sameReturns ? (
+                <>
+                  <p className="card-label">Portfolio Value Lost to Fees</p>
+                  <div className="card-compare">
+                    <div>
+                      <p className="card-compare-label">AUM Advisor</p>
+                      <p className="card-value">{fmt.compact(Math.max(0, portfolioLoss))}</p>
+                    </div>
+                    <div>
+                      <p className="card-compare-label">Fee-Only Advisor</p>
+                      <p className="card-value">{fmt.compact(Math.max(0, feeOnlyPortfolioLoss))}</p>
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <p className="card-label">Ending Portfolio vs. Unadvised</p>
+                  <div className="card-compare">
+                    <div>
+                      <p className="card-compare-label">AUM Advisor</p>
+                      <p className={`card-value ${portfolioLoss > 0 ? "negative" : "positive"}`}>{fmt.signedCompact(-portfolioLoss)}</p>
+                    </div>
+                    <div>
+                      <p className="card-compare-label">Fee-Only Advisor</p>
+                      <p className={`card-value ${feeOnlyPortfolioLoss > 0 ? "negative" : "positive"}`}>{fmt.signedCompact(-feeOnlyPortfolioLoss)}</p>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+
+          <div className="card breakeven-card">
+            <p className="card-label">Break-even: when does advice pay for itself?</p>
+            <div className="card-compare">
+              {[["AUM Advisor", breakEven.aum], ["Fee-Only Advisor", breakEven.feeOnly]].map(([name, be]) => (
+                <div key={name}>
+                  <p className="card-compare-label">{name}</p>
+                  <p className="breakeven-line">{breakEvenEquityText(be.equity, params)}</p>
+                  <p className="breakeven-line">{breakEvenGapText(be.gap, params)}</p>
                 </div>
-                <div>
-                  <p className="card-compare-label">Fee-Only Advisor</p>
-                  <p className="card-value">{fmt.compact(Math.max(0, feeOnlyPortfolioLoss))}</p>
-                </div>
-              </div>
+              ))}
             </div>
           </div>
 

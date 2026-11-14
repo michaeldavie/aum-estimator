@@ -17,7 +17,11 @@ export function runSimulation(params) {
     lifeExpectancy,
     startingValue,
     annualContribution,
-    realReturn,
+    equityReturn,
+    bondReturn,
+    advisedEquity,
+    unadvisedEquity,
+    behaviourGap = 0,
     feeTiers,
     retirementSpending,
     feeOnlyAmount,
@@ -25,7 +29,9 @@ export function runSimulation(params) {
     feeBreakpoints,
   } = params;
 
-  const returnRate = realReturn / 100;
+  const { advisedReturn, unadvisedReturn } = blendedReturns(params);
+  const advisedRate = advisedReturn / 100;
+  const unadvisedRate = unadvisedReturn / 100;
   const tierBreakpoints = feeBreakpoints ? [0, ...feeBreakpoints, Infinity] : DEFAULT_BREAKPOINTS;
 
   const dataPoints = [];
@@ -55,12 +61,71 @@ export function runSimulation(params) {
     });
 
     const cashflow = isRetired ? -retirementSpending : annualContribution;
-    portfolioNoFee = portfolioNoFee * (1 + returnRate) + cashflow;
-    portfolioWithFee = (portfolioWithFee - feeThisYear) * (1 + returnRate) + cashflow;
-    portfolioFeeOnly = (portfolioFeeOnly - feeOnlyCharge) * (1 + returnRate) + cashflow;
+    portfolioNoFee = portfolioNoFee * (1 + unadvisedRate) + cashflow;
+    portfolioWithFee = (portfolioWithFee - feeThisYear) * (1 + advisedRate) + cashflow;
+    portfolioFeeOnly = (portfolioFeeOnly - feeOnlyCharge) * (1 + advisedRate) + cashflow;
   }
 
-  return { dataPoints, totalFeesPaid: Math.round(totalFeesPaid), totalFeeOnlyPaid: Math.round(totalFeeOnlyPaid) };
+  return {
+    dataPoints,
+    totalFeesPaid: Math.round(totalFeesPaid),
+    totalFeeOnlyPaid: Math.round(totalFeeOnlyPaid),
+    advisedReturn,
+    unadvisedReturn,
+  };
+}
+
+// Real returns (%) for each investor. Both advisors put the client in the advised
+// equity/bond mix; the unadvised investor holds their own mix and also loses
+// `behaviourGap` per year to selling in downturns and buying back later.
+export function blendedReturns({ equityReturn, bondReturn, advisedEquity, unadvisedEquity, behaviourGap = 0 }) {
+  const mix = (equityPct) => (equityPct / 100) * equityReturn + (1 - equityPct / 100) * bondReturn;
+  return {
+    advisedReturn: mix(advisedEquity),
+    unadvisedReturn: mix(unadvisedEquity) - behaviourGap,
+  };
+}
+
+// How much worse the unadvised investor's behaviour must be for advice to pay for
+// itself, i.e. for the unadvised ending portfolio to fall to the advised one.
+//   mode 'equity': highest unadvised equity % at or below which the advisor wins
+//                  (other inputs held fixed). Returns { value, status }.
+//   mode 'gap':    smallest behaviour gap (%/yr) at or above which the advisor wins.
+// status: 'ok' | 'always' (advisor wins across the whole range) | 'never'.
+export function solveBreakEven(params, mode, advisor) {
+  const key = advisor === 'feeOnly' ? 'withFeeOnly' : 'withFee';
+  const target = runSimulation(params).dataPoints.at(-1)[key];
+  if (target <= 0) return { value: null, status: 'depleted' };
+  const diyEnd = (override) => runSimulation({ ...params, ...override }).dataPoints.at(-1).withoutFee;
+
+  if (mode === 'equity') {
+    if (params.equityReturn <= params.bondReturn) return { value: null, status: 'never' };
+    // Unadvised ending value rises with equity share; find where it crosses target.
+    if (diyEnd({ unadvisedEquity: 0 }) >= target) return { value: 0, status: 'never' };
+    if (diyEnd({ unadvisedEquity: 100 }) < target) return { value: 100, status: 'always' };
+    let lo = 0, hi = 100;
+    for (let i = 0; i < 40; i++) {
+      const mid = (lo + hi) / 2;
+      if (diyEnd({ unadvisedEquity: mid }) < target) lo = mid;
+      else hi = mid;
+    }
+    return { value: Math.floor(lo), status: 'ok' };
+  }
+
+  if (mode === 'gap') {
+    if (diyEnd({ behaviourGap: 0 }) <= target) return { value: 0, status: 'always' };
+    const MAX_GAP = 10;
+    if (diyEnd({ behaviourGap: MAX_GAP }) > target) return { value: null, status: 'never' };
+    let lo = 0, hi = MAX_GAP;
+    for (let i = 0; i < 40; i++) {
+      const mid = (lo + hi) / 2;
+      if (diyEnd({ behaviourGap: mid }) > target) lo = mid;
+      else hi = mid;
+    }
+    return { value: Math.ceil(hi * 100) / 100, status: 'ok' };
+  }
+
+  return null;
 }
 
 export function solveEquivalent(params, mode, targetFinalValue) {

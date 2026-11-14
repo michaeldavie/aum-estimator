@@ -436,3 +436,41 @@ input[type="range"] {
   margin-bottom: 6px;
   color: #94a3b8;
 }
+
+.returns-summary {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 4px;
+  padding: 10px 12px;
+  background: #f8fafc;
+  border-radius: 8px;
+  font-size: 0.8rem;
+  color: #64748b;
+}
+
+.returns-summary strong {
+  display: block;
+  font-size: 0.95rem;
+  color: #0f172a;
+}
+
+.slider-note {
+  margin-top: 8px;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: #94a3b8;
+}
+
+.card-value.negative { color: #dc2626; }
+.card-value.positive { color: #16a34a; }
+
+.breakeven-card {
+  border-left: 3px solid #16a34a;
+}
+
+.breakeven-line {
+  font-size: 0.85rem;
+  line-height: 1.4;
+  color: #334155;
+}
